@@ -54,7 +54,9 @@ public class MarkReadyHandler : IRequestHandler<MarkReadyRequest, CommandRespons
 
 		if (normalized == GiftStatusValue.Ready)
 		{
-			var readyProgressMessage = $"{readyCount} подарун-ок/-ків з {all.Count} уже готові";
+			var nounForm = GetUkrainianGiftCountForm(readyCount);
+			var verbForm = readyCount == 1 ? "готовий" : "готові";
+			var readyProgressMessage = $"{readyCount} {nounForm} з {all.Count} уже {verbForm}";
 			foreach (var eventParticipant in all)
 			{
 				await _telegramSender.SendMessageAsync(eventParticipant.TelegramUserId, readyProgressMessage);
@@ -110,6 +112,23 @@ public class MarkReadyHandler : IRequestHandler<MarkReadyRequest, CommandRespons
 			StatusCode = System.Net.HttpStatusCode.OK,
 			ResponseMessage = normalized == GiftStatusValue.Ready ? "Ваш подарунок позначений як готовий." : "Ваш статус оновлено: ще уточнюю.",
 			ReplyMarkup = BuildGiftStatusKeyboard(normalized)
+		};
+	}
+
+	private static string GetUkrainianGiftCountForm(int count)
+	{
+		var abs = Math.Abs(count) % 100;
+		var lastDigit = abs % 10;
+		if (abs is >= 11 and <= 14)
+		{
+			return "подарунків";
+		}
+
+		return lastDigit switch
+		{
+			1 => "подарунок",
+			2 or 3 or 4 => "подарунки",
+			_ => "подарунків"
 		};
 	}
 

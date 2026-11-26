@@ -861,7 +861,9 @@ public class SecretSantaWorkflowTests
 				Assert.That(keyboard.InlineKeyboard.SelectMany(row => row).Select(button => button.CallbackData), Is.EqualTo(new[] { "gift:progress" }));
 			}
 		}
-		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("подарун-ок/-ків з") && m.Text.Contains("уже готові")), Is.EqualTo(9));
+		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("подарунок з") && m.Text.Contains("уже готовий")), Is.EqualTo(3));
+		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("подарунки з") && m.Text.Contains("уже готові")), Is.EqualTo(6));
+		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("подарунків з") && m.Text.Contains("уже готові")), Is.EqualTo(0));
 
 		Assert.That(eventStore[eventEntity.EventId].State, Is.EqualTo("AwaitingDelivery"));
 		Assert.That(InteractionStateStoreProxy.TryGetConversation("700", out var state), Is.True);
