@@ -23,6 +23,7 @@ internal sealed class FakeTransitionMediator : IMediator
 			new VotingBudgetConsensusNotReachedRule(),
 			new VotingDraftStartedRule(),
 			new BudgetDiscussionDraftStartedRule(),
+			new BudgetConfirmationDraftStartedRule(),
 			new DraftDraftStartedRule(),
 			new DraftGiftProgressUpdatedRule(),
 			new PreparingGiftProgressUpdatedRule(),

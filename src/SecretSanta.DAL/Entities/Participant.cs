@@ -19,6 +19,8 @@ public class Participant
 	public string RegistrationStatus { get; set; }
 	public string GiftStatus { get; set; } = "NotStarted";
 	public string BudgetStatus { get; set; } = "NotStarted";
+	public string? DraftRecipientExclusionTelegramUserId { get; set; }
+	public DateTime? DraftRecipientExclusionSelectedAtUtc { get; set; }
 	public DateTime? GiftReadyAtUtc { get; set; }
 	public DateTime CreatedAtUtc { get; set; }
 	public DateTime UpdatedAtUtc { get; set; }

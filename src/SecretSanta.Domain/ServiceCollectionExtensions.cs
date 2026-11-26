@@ -28,6 +28,7 @@ public static class ServiceCollectionExtensions
 		services.AddSingleton<IEventStateTransitionRule, VotingBudgetConsensusNotReachedRule>();
 		services.AddSingleton<IEventStateTransitionRule, VotingDraftStartedRule>();
 		services.AddSingleton<IEventStateTransitionRule, BudgetDiscussionDraftStartedRule>();
+		services.AddSingleton<IEventStateTransitionRule, BudgetConfirmationDraftStartedRule>();
 		services.AddSingleton<IEventStateTransitionRule, DraftDraftStartedRule>();
 		services.AddSingleton<IEventStateTransitionRule, DraftGiftProgressUpdatedRule>();
 		services.AddSingleton<IEventStateTransitionRule, PreparingGiftProgressUpdatedRule>();

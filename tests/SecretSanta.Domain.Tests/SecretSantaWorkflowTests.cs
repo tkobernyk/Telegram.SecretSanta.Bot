@@ -114,6 +114,19 @@ public class SecretSantaWorkflowTests
 			var res = await submitVoteHandler.Handle(new SubmitBudgetVoteRequest { EventId = eventEntity.EventId, TelegramUserId = userId, Budget = 500 }, CancellationToken.None);
 			Assert.That(res.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK).Or.EqualTo(System.Net.HttpStatusCode.NoContent));
 		}
+		Assert.That(eventStore[eventEntity.EventId].State, Is.EqualTo(EventWorkflowState.BudgetConfirmation));
+
+		var exclusionHandler = new SelectDraftExclusionHandler(participantRepo, eventRepo, assignmentRepo, new DraftService(), transitionMediator, telegram);
+		foreach (var userId in new[] { 100L, 101L, 102L, 103L, 104L, 105L, 106L })
+		{
+			var exclusionResponse = await exclusionHandler.Handle(new SelectDraftExclusionRequest
+			{
+				EventId = eventEntity.EventId,
+				TelegramUserId = userId,
+				ExcludedRecipientTelegramUserId = null
+			}, CancellationToken.None);
+			Assert.That(exclusionResponse.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK).Or.EqualTo(System.Net.HttpStatusCode.NoContent));
+		}
 		Assert.That(eventStore[eventEntity.EventId].State, Is.EqualTo(EventWorkflowState.Draft));
 
 		var assignments = assignmentStore.Values.Where(a => a.EventId == eventEntity.EventId).ToList();
@@ -672,16 +685,88 @@ public class SecretSantaWorkflowTests
 		Assert.That(third.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.NoContent));
 		Assert.That(third.ResponseMessage, Is.Null);
 
-		Assert.That(eventStore[eventEntity.EventId].State, Is.EqualTo("Draft"));
-		Assert.That(assignmentStore.Values.Count(a => a.EventId == eventEntity.EventId), Is.EqualTo(3));
-		Assert.That(telegram.Messages.Any(m => m.Text.Contains("Ваш отримувач") && m.Text.Contains("Список побажань:")), Is.True);
-		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("Ваш отримувач") && m.Text.Contains("Список побажань:")), Is.EqualTo(3));
-		Assert.That(telegram.SentMessages.Where(m => m.Text.Contains("Ваш отримувач") && m.Text.Contains("Список побажань:")).Select(m => m.UserId).Distinct().Count(), Is.EqualTo(3));
+		Assert.That(eventStore[eventEntity.EventId].State, Is.EqualTo(EventWorkflowState.BudgetConfirmation));
+		Assert.That(assignmentStore.Values.Count(a => a.EventId == eventEntity.EventId), Is.EqualTo(0));
+		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("Оберіть учасника, якому ви не хочете дарувати подарунок")), Is.EqualTo(3));
+		Assert.That(telegram.SentMessages.Where(m => m.Text.Contains("Оберіть учасника, якому ви не хочете дарувати подарунок")).Select(m => m.UserId).Distinct().Count(), Is.EqualTo(3));
+		Assert.That(participantStore.Values.Where(p => p.EventId == eventEntity.EventId).All(p => p.DraftRecipientExclusionSelectedAtUtc == null), Is.True);
+		var exclusionPrompt = telegram.SentMessages.First(m => m.UserId == "500" && m.Text.Contains("Оберіть учасника, якому ви не хочете дарувати подарунок"));
+		var exclusionCallbacks = ((InlineKeyboardMarkup)exclusionPrompt.Markup!).InlineKeyboard.SelectMany(row => row).Select(button => button.CallbackData).ToArray();
+		Assert.That(exclusionCallbacks, Does.Contain("draft:exclude:none"));
+		Assert.That(exclusionCallbacks, Does.Not.Contain("draft:exclude:500"));
 
 		var replay = await handler.Handle(new SubmitBudgetVoteRequest { EventId = eventEntity.EventId, TelegramUserId = 502, Budget = 500 }, CancellationToken.None);
 		Assert.That(replay.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.NoContent));
 		Assert.That(replay.ResponseMessage, Is.Null);
-		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("Ваш отримувач") && m.Text.Contains("Список побажань:")), Is.EqualTo(3));
+		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("Оберіть учасника, якому ви не хочете дарувати подарунок")), Is.EqualTo(3));
+	}
+
+	[Test]
+	public async Task SelectDraftExclusion_WhenAllParticipantsSelected_StartsDraftAndRespectsExclusions()
+	{
+		var eventStore = new ConcurrentDictionary<string, Event>();
+		var participantStore = new ConcurrentDictionary<string, Participant>();
+		var assignmentStore = new ConcurrentDictionary<string, Assignment>();
+		var eventRepo = new FakeEventRepository(eventStore);
+		var participantRepo = new FakeParticipantRepository(participantStore);
+		var assignmentRepo = new FakeAssignmentRepository(assignmentStore);
+		var transitionMediator = new FakeTransitionMediator(eventRepo);
+		var telegram = new FakeTelegramSender();
+		var handler = new SelectDraftExclusionHandler(participantRepo, eventRepo, assignmentRepo, new DraftService(), transitionMediator, telegram);
+
+		var eventEntity = new Event { EventId = "evt-excl", OrganizerTelegramId = 600, State = EventWorkflowState.BudgetConfirmation, BudgetConfirmed = 1000 };
+		await eventRepo.CreateAsync(eventEntity);
+		foreach (var userId in new[] { "600", "601", "602" })
+		{
+			participantStore[$"{eventEntity.EventId}:{userId}"] = new Participant
+			{
+				Id = $"{eventEntity.EventId}:{userId}",
+				EventId = eventEntity.EventId,
+				TelegramUserId = userId,
+				DisplayName = $"User-{userId}",
+				WishlistText = $"Wishlist-{userId}",
+				RegistrationStatus = "Registered"
+			};
+		}
+
+		var first = await handler.Handle(new SelectDraftExclusionRequest { EventId = eventEntity.EventId, TelegramUserId = 600, ExcludedRecipientTelegramUserId = "601" }, CancellationToken.None);
+		Assert.That(first.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+		var second = await handler.Handle(new SelectDraftExclusionRequest { EventId = eventEntity.EventId, TelegramUserId = 601, ExcludedRecipientTelegramUserId = "602" }, CancellationToken.None);
+		Assert.That(second.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+		var third = await handler.Handle(new SelectDraftExclusionRequest { EventId = eventEntity.EventId, TelegramUserId = 602, ExcludedRecipientTelegramUserId = null }, CancellationToken.None);
+		Assert.That(third.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.NoContent));
+
+		Assert.That(eventStore[eventEntity.EventId].State, Is.EqualTo(EventWorkflowState.Draft));
+		var assignments = assignmentStore.Values.Where(item => item.EventId == eventEntity.EventId).ToList();
+		Assert.That(assignments.Count, Is.EqualTo(3));
+		Assert.That(assignments.Any(item => item.SantaTelegramUserId == 600 && item.RecipientTelegramUserId == 601), Is.False);
+		Assert.That(assignments.Any(item => item.SantaTelegramUserId == 601 && item.RecipientTelegramUserId == 602), Is.False);
+		Assert.That(assignments.All(item => item.SantaTelegramUserId != item.RecipientTelegramUserId), Is.True);
+		Assert.That(telegram.SentMessages.Count(item => item.Text.Contains("Ваш отримувач") && item.Text.Contains("Список побажань:")), Is.EqualTo(3));
+	}
+
+	[Test]
+	public async Task SelectDraftExclusion_DoesNotAllowSecondSelection()
+	{
+		var eventStore = new ConcurrentDictionary<string, Event>();
+		var participantStore = new ConcurrentDictionary<string, Participant>();
+		var assignmentStore = new ConcurrentDictionary<string, Assignment>();
+		var eventRepo = new FakeEventRepository(eventStore);
+		var participantRepo = new FakeParticipantRepository(participantStore);
+		var assignmentRepo = new FakeAssignmentRepository(assignmentStore);
+		var transitionMediator = new FakeTransitionMediator(eventRepo);
+		var telegram = new FakeTelegramSender();
+		var handler = new SelectDraftExclusionHandler(participantRepo, eventRepo, assignmentRepo, new DraftService(), transitionMediator, telegram);
+
+		var eventEntity = new Event { EventId = "evt-excl-2", OrganizerTelegramId = 610, State = EventWorkflowState.BudgetConfirmation };
+		await eventRepo.CreateAsync(eventEntity);
+		participantStore[$"{eventEntity.EventId}:610"] = new Participant { Id = $"{eventEntity.EventId}:610", EventId = eventEntity.EventId, TelegramUserId = "610", DisplayName = "User-610", RegistrationStatus = "Registered" };
+		participantStore[$"{eventEntity.EventId}:611"] = new Participant { Id = $"{eventEntity.EventId}:611", EventId = eventEntity.EventId, TelegramUserId = "611", DisplayName = "User-611", RegistrationStatus = "Registered" };
+
+		var first = await handler.Handle(new SelectDraftExclusionRequest { EventId = eventEntity.EventId, TelegramUserId = 610, ExcludedRecipientTelegramUserId = null }, CancellationToken.None);
+		Assert.That(first.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+		var second = await handler.Handle(new SelectDraftExclusionRequest { EventId = eventEntity.EventId, TelegramUserId = 610, ExcludedRecipientTelegramUserId = "611" }, CancellationToken.None);
+		Assert.That(second.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.Conflict));
 	}
 
 	[TestCase(EventWorkflowState.Registration, new[] { "profile:view", "wishlist:edit" })]
@@ -776,6 +861,7 @@ public class SecretSantaWorkflowTests
 				Assert.That(keyboard.InlineKeyboard.SelectMany(row => row).Select(button => button.CallbackData), Is.EqualTo(new[] { "gift:progress" }));
 			}
 		}
+		Assert.That(telegram.SentMessages.Count(m => m.Text.Contains("подарун-ок/-ків з") && m.Text.Contains("уже готові")), Is.EqualTo(9));
 
 		Assert.That(eventStore[eventEntity.EventId].State, Is.EqualTo("AwaitingDelivery"));
 		Assert.That(InteractionStateStoreProxy.TryGetConversation("700", out var state), Is.True);

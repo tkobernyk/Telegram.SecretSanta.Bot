@@ -72,6 +72,14 @@ public class TelegramEndpointHandler(IMediator _mediator, ITelegramSender _teleg
 					await _mediator.Send(new Commands.Conversation.CancelConversationRequest { EventId = request.EventId, InitiatorTelegramUserId = telegramUserId }, cancellationToken);
 					cmdResp = new CommandResponse { StatusCode = System.Net.HttpStatusCode.NoContent };
 					break;
+				case TelegramCallbackType.DraftExclusionSelect:
+					cmdResp = await _mediator.Send(new SelectDraftExclusionRequest
+					{
+						EventId = request.EventId,
+						TelegramUserId = request.Message?.From?.Id ?? 0,
+						ExcludedRecipientTelegramUserId = callback.DraftExclusionTelegramUserId
+					}, cancellationToken);
+					break;
 				case TelegramCallbackType.StartCreate:
 				case TelegramCallbackType.StartJoin:
 				case TelegramCallbackType.Calendar:

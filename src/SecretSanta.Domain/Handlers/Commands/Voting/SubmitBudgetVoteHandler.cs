@@ -111,53 +111,23 @@ public sealed class SubmitBudgetVoteHandler : IRequestHandler<SubmitBudgetVoteRe
 			return consensusTransition;
 		}
 
-		var draftParticipants = (await _participantRepository.GetAllByEventAsync(request.EventId, cancellationToken)).ToList();
-		var generatedAssignments = _draftService.BuildAssignments(request.EventId, draftParticipants.Select(item => item.TelegramUserId).ToList());
-		await _assignmentRepository.CreateAssignmentsAsync(generatedAssignments, cancellationToken);
-		var draftTransition = await _mediator.Send(new ApplyEventTransitionRequest
+		var participantsForExclusion = (await _participantRepository.GetAllByEventAsync(request.EventId, cancellationToken)).OrderBy(participant => participant.DisplayName).ToList();
+		foreach (var participantForExclusion in participantsForExclusion)
 		{
-			EventId = request.EventId,
-			Trigger = EventWorkflowTrigger.DraftStarted,
-			ChangedByTelegramId = ev.OrganizerTelegramId,
-			Note = "Draft started"
-		}, cancellationToken);
-		if (draftTransition.StatusCode != System.Net.HttpStatusCode.OK)
-		{
-			return draftTransition;
+			participantForExclusion.DraftRecipientExclusionTelegramUserId = null;
+			participantForExclusion.DraftRecipientExclusionSelectedAtUtc = null;
+			participantForExclusion.UpdatedAtUtc = DateTime.UtcNow;
+			await _participantRepository.UpdateAsync(participantForExclusion, cancellationToken);
 		}
 
-		var assignments = await _assignmentRepository.GetAssignmentsByEventAsync(request.EventId, cancellationToken);
-		var participants = (await _participantRepository.GetAllByEventAsync(request.EventId, cancellationToken)).ToDictionary(p => p.TelegramUserId);
-		var deadlineText = ev.GiftPreparationDeadlineUtc.HasValue
-			? $"Підготуйте подарунок до {ev.GiftPreparationDeadlineUtc.Value:dd.MM.yyyy}."
-			: null;
-		foreach (var assignment in assignments.GroupBy(a => a.SantaTelegramUserId).Select(group => group.First()))
+		foreach (var currentParticipant in participantsForExclusion)
 		{
-			if (!participants.TryGetValue(assignment.SantaTelegramUserId.ToString(), out var santa) || !participants.TryGetValue(assignment.RecipientTelegramUserId.ToString(), out var recipient))
-				continue;
-
-			var keyboard = new InlineKeyboardMarkup(
-			[
-				[InlineKeyboardButton.WithCallbackData("💬Уточнити в Отримувача", "chat:recipient")],
-				[InlineKeyboardButton.WithCallbackData("🎅Написати Миколайкові", "chat:santa")],
-				[InlineKeyboardButton.WithCallbackData("🎁Подарунок вже готовий", "gift:ready")]
-			]);
-
-			var message = $"""
-				Бюджет узгоджено: {votes.SelectedBudget} грн
-				Ваш отримувач: {recipient.DisplayName}
-				Список побажань: {recipient.WishlistText ?? "Не заповнений"}
-				Хобі: {recipient.Hobbies ?? "Не заповнені"}
-				Улюблені категорії подарунків: {recipient.PreferredGiftCategories ?? "Не заповнені"}
-				Улюблені кольори: {recipient.PreferredColors ?? "Не заповнені"}
-				Уникати категорії: {recipient.AvoidCategories ?? "Не заповнені"}
-				Інші побажання: {recipient.OtherPreferences ?? "Не заповнені"}
-				{deadlineText}
-
-				Використайте кнопки нижче для анонімного спілкування та оновлення статусу подарунка.
-				""";
-				
-			await _telegramSender.SendMessageAsync(santa.TelegramUserId, message, keyboard);
+			var keyboardRows = participantsForExclusion
+				.Where(candidate => !string.Equals(candidate.TelegramUserId, currentParticipant.TelegramUserId, StringComparison.Ordinal))
+				.Select(candidate => new[] { InlineKeyboardButton.WithCallbackData(candidate.DisplayName, $"draft:exclude:{candidate.TelegramUserId}") })
+				.ToList();
+			keyboardRows.Add(new[] { InlineKeyboardButton.WithCallbackData("Мені всі підходять", "draft:exclude:none") });
+			await _telegramSender.SendMessageAsync(currentParticipant.TelegramUserId, "Оберіть учасника, якому ви не хочете дарувати подарунок (або «Мені всі підходять»).", new InlineKeyboardMarkup(keyboardRows));
 		}
 
 		var current = await _eventRepository.GetByEventIdAsync(request.EventId, cancellationToken);

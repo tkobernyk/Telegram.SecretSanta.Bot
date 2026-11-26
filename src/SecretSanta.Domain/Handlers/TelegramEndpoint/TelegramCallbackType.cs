@@ -14,5 +14,6 @@ internal enum TelegramCallbackType
 	ConversationEnd,
 	StartCreate,
 	StartJoin,
-	Calendar
+	Calendar,
+	DraftExclusionSelect
 }

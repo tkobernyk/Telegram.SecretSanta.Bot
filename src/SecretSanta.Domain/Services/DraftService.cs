@@ -7,48 +7,68 @@ public class DraftService : IDraftService
 {
 	public IReadOnlyList<Assignment> BuildAssignments(string eventId, IReadOnlyList<string> participantTelegramUserIds)
 	{
+		return BuildAssignments(eventId, participantTelegramUserIds, new Dictionary<string, string?>());
+	}
+
+	public IReadOnlyList<Assignment> BuildAssignments(string eventId, IReadOnlyList<string> participantTelegramUserIds, IReadOnlyDictionary<string, string?> excludedRecipientBySanta)
+	{
 		if (participantTelegramUserIds.Count < 1)
 		{
 			throw new InvalidOperationException("Not enough participants to run draft.");
 		}
 
-		var rng = new Random();
 		var ids = participantTelegramUserIds.ToList();
-		List<string> recipients = [];
-		for (var attempts = 0; attempts < 50; attempts++)
+		var recipientBySanta = new Dictionary<string, string>(ids.Count);
+		var usedRecipients = new HashSet<string>(StringComparer.Ordinal);
+		var rng = new Random();
+
+		bool TryAssignAt(int index)
 		{
-			recipients = [.. ids.OrderBy(_ => rng.Next())];
-			var valid = true;
-			for (var index = 0; index < ids.Count; index++)
+			if (index == ids.Count)
 			{
-				if (ids[index] == recipients[index])
-				{
-					valid = false;
-					break;
-				}
+				return true;
 			}
 
-			if (valid)
+			var santaId = ids[index];
+			excludedRecipientBySanta.TryGetValue(santaId, out var excludedRecipient);
+			var candidates = ids
+				.Where(recipientId => !usedRecipients.Contains(recipientId)
+					&& !string.Equals(recipientId, santaId, StringComparison.Ordinal)
+					&& (string.IsNullOrWhiteSpace(excludedRecipient) || !string.Equals(recipientId, excludedRecipient, StringComparison.Ordinal)))
+				.OrderBy(_ => rng.Next())
+				.ToList();
+
+			foreach (var candidate in candidates)
 			{
-				break;
+				recipientBySanta[santaId] = candidate;
+				usedRecipients.Add(candidate);
+				if (TryAssignAt(index + 1))
+				{
+					return true;
+				}
+
+				usedRecipients.Remove(candidate);
+				recipientBySanta.Remove(santaId);
 			}
+
+			return false;
 		}
 
-		if (recipients.Count != ids.Count)
+		if (!TryAssignAt(0))
 		{
-			throw new InvalidOperationException("Failed to compute assignments without self-assigns.");
+			throw new InvalidOperationException("Failed to compute assignments with configured recipient exclusions.");
 		}
 
 		var draftRunId = Guid.NewGuid().ToString();
 		var assignments = new List<Assignment>(ids.Count);
-		for (var index = 0; index < ids.Count; index++)
+		foreach (var santaId in ids)
 		{
 			assignments.Add(new Assignment
 			{
 				EventId = eventId,
 				DraftRunId = draftRunId,
-				SantaTelegramUserId = long.Parse(ids[index]),
-				RecipientTelegramUserId = long.Parse(recipients[index])
+				SantaTelegramUserId = long.Parse(santaId),
+				RecipientTelegramUserId = long.Parse(recipientBySanta[santaId])
 			});
 		}
 

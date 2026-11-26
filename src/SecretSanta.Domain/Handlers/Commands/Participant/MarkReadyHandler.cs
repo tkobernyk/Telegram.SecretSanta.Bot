@@ -52,6 +52,15 @@ public class MarkReadyHandler : IRequestHandler<MarkReadyRequest, CommandRespons
 		ev.GiftStatusSummary = $"{readyCount}/{all.Count} готові";
 		ev.UpdatedAtUtc = DateTime.UtcNow;
 
+		if (normalized == GiftStatusValue.Ready)
+		{
+			var readyProgressMessage = $"{readyCount} подарун-ок/-ків з {all.Count} уже готові";
+			foreach (var eventParticipant in all)
+			{
+				await _telegramSender.SendMessageAsync(eventParticipant.TelegramUserId, readyProgressMessage);
+			}
+		}
+
 		if (all.Count > 0 && all.All(p => string.Equals(p.GiftStatus, GiftStatusValue.Ready, StringComparison.OrdinalIgnoreCase)))
 		{
 			var notifyParticipants = ev.State != EventWorkflowState.AwaitingDelivery;

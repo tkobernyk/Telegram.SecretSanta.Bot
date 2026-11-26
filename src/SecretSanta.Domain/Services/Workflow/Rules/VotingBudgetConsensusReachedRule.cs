@@ -6,5 +6,5 @@ public sealed class VotingBudgetConsensusReachedRule : EventWorkflowRuleBase
 {
 	protected override string CurrentState => EventWorkflowState.Voting;
 	protected override string Trigger => nameof(EventWorkflowTrigger.BudgetConsensusReached);
-	protected override string NextState => EventWorkflowState.Draft;
+	protected override string NextState => EventWorkflowState.BudgetConfirmation;
 }
