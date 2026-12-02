@@ -37,6 +37,7 @@ public class MarkReadyHandler : IRequestHandler<MarkReadyRequest, CommandRespons
 
 		var status = string.IsNullOrWhiteSpace(request.GiftStatus) ? GiftStatusValue.Ready : request.GiftStatus.Trim();
 		var normalized = status.Equals(GiftStatusValue.InProgress, StringComparison.OrdinalIgnoreCase) ? GiftStatusValue.InProgress : GiftStatusValue.Ready;
+		var wasReady = string.Equals(participant.GiftStatus, GiftStatusValue.Ready, StringComparison.OrdinalIgnoreCase);
 
 		participant.RegistrationStatus = normalized;
 		participant.GiftStatus = normalized;
@@ -52,7 +53,7 @@ public class MarkReadyHandler : IRequestHandler<MarkReadyRequest, CommandRespons
 		ev.GiftStatusSummary = $"{readyCount}/{all.Count} готові";
 		ev.UpdatedAtUtc = DateTime.UtcNow;
 
-		if (normalized == GiftStatusValue.Ready)
+		if (normalized == GiftStatusValue.Ready && !wasReady)
 		{
 			var nounForm = GetUkrainianGiftCountForm(readyCount);
 			var verbForm = readyCount == 1 ? "готовий" : "готові";

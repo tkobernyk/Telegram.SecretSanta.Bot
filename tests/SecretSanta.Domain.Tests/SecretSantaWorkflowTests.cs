@@ -877,6 +877,48 @@ public class SecretSantaWorkflowTests
 	}
 
 	[Test]
+	public async Task MarkReady_WhenParticipantAlreadyReady_DoesNotResendProgressBroadcast()
+	{
+		var eventStore = new ConcurrentDictionary<string, Event>();
+		var participantStore = new ConcurrentDictionary<string, Participant>();
+		var eventRepo = new FakeEventRepository(eventStore);
+		var participantRepo = new FakeParticipantRepository(participantStore);
+		var pending = new PendingUserInputService();
+		var telegram = new FakeTelegramSender();
+		var transitionMediator = new FakeTransitionMediator(eventRepo);
+		var handler = new MarkReadyHandler(participantRepo, eventRepo, telegram, transitionMediator, pending);
+
+		var eventEntity = new Event { EventId = "evt-7-repeat", Name = "Secret Santa", JoinCode = "READY2", OrganizerTelegramId = 700, CreatedByTelegramId = 700, State = "Preparing" };
+		await eventRepo.CreateAsync(eventEntity);
+		foreach (var userId in new[] { "700", "701", "702", "703" })
+		{
+			participantStore[$"{eventEntity.EventId}:{userId}"] = new Participant
+			{
+				Id = $"{eventEntity.EventId}:{userId}",
+				EventId = eventEntity.EventId,
+				TelegramUserId = userId,
+				DisplayName = $"User-{userId}",
+				RegistrationStatus = "Registered"
+			};
+		}
+
+		foreach (var userId in new[] { "700", "701", "702", "703" })
+		{
+			await handler.Handle(new MarkReadyRequest { EventId = eventEntity.EventId, TelegramUserId = long.Parse(userId), GiftStatus = "Ready" }, CancellationToken.None);
+		}
+
+		var initialProgressMessages = telegram.SentMessages.Count(message => message.Text.Contains("уже"));
+		Assert.That(initialProgressMessages, Is.EqualTo(16));
+		Assert.That(telegram.Messages.Count(message => message.UserId == "700" && message.Text.Contains("Надішліть одним повідомленням місце й час вручення.")), Is.EqualTo(1));
+
+		var repeatResponse = await handler.Handle(new MarkReadyRequest { EventId = eventEntity.EventId, TelegramUserId = 703, GiftStatus = "Ready" }, CancellationToken.None);
+
+		Assert.That(repeatResponse.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.NoContent).Or.EqualTo(System.Net.HttpStatusCode.Conflict));
+		Assert.That(telegram.SentMessages.Count(message => message.Text.Contains("уже")), Is.EqualTo(initialProgressMessages));
+		Assert.That(telegram.Messages.Count(message => message.UserId == "700" && message.Text.Contains("Надішліть одним повідомленням місце й час вручення.")), Is.EqualTo(1));
+	}
+
+	[Test]
 	public async Task ConversationOrchestrator_StartConversation_UsesWishlist_AndUkrainianPrompt()
 	{
 		var eventStore = new ConcurrentDictionary<string, Event>();
