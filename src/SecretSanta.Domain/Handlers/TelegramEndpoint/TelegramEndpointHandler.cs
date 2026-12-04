@@ -96,42 +96,54 @@ public class TelegramEndpointHandler(IMediator _mediator, ITelegramSender _teleg
 				Session = new VoteSession { EventId = request.EventId }
 			}, cancellationToken);
 		}
-		else if (string.IsNullOrWhiteSpace(callbackData) && !string.IsNullOrEmpty(telegramUserId) && InteractionStateStore.TryGetConversation(telegramUserId, out var deliveryState) && deliveryState?.WizardName == "delivery_info" && !string.IsNullOrWhiteSpace(text))
+
+		if (cmdResp == null && string.IsNullOrWhiteSpace(callbackData) && !string.IsNullOrEmpty(telegramUserId) && !string.IsNullOrWhiteSpace(text))
 		{
+			var hasDeliveryInfoState = InteractionStateStore.TryGetConversation(telegramUserId, out var deliveryState)
+				&& string.Equals(deliveryState?.WizardName, "delivery_info", StringComparison.OrdinalIgnoreCase);
 			var ev = await _eventRepository.GetByEventIdAsync(request.EventId, cancellationToken);
-			if (ev == null || ev.OrganizerTelegramId.ToString() != telegramUserId)
+			var canRecoverDeliveryInfoState = ev != null
+				&& ev.OrganizerTelegramId.ToString() == telegramUserId
+				&& string.Equals(ev.State, EventWorkflowState.AwaitingDelivery, StringComparison.OrdinalIgnoreCase)
+				&& ev.DeliveryMessageSentUtc == null;
+
+			if (hasDeliveryInfoState || canRecoverDeliveryInfoState)
 			{
-				cmdResp = new CommandResponse { StatusCode = System.Net.HttpStatusCode.Forbidden, ResponseMessage = "Лише організатор може вказати місце й час вручення." };
-			}
-			else
-			{
-				ev.DeliveryLocation = text;
-				ev.DeliveryMessageSentUtc = DateTime.UtcNow;
-				await _eventRepository.UpdateAsync(ev, cancellationToken);
-				var transitionResponse = await _mediator.Send(new ApplyEventTransitionRequest
+				if (ev == null || ev.OrganizerTelegramId.ToString() != telegramUserId)
 				{
-					EventId = request.EventId,
-					Trigger = EventWorkflowTrigger.DeliveryInfoProvided,
-					ChangedByTelegramId = request.Message?.From?.Id,
-					Note = "Delivery info provided by organizer"
-				}, cancellationToken);
-				if (transitionResponse.StatusCode != System.Net.HttpStatusCode.OK)
-				{
-					cmdResp = transitionResponse;
+					cmdResp = new CommandResponse { StatusCode = System.Net.HttpStatusCode.Forbidden, ResponseMessage = "Лише організатор може вказати місце й час вручення." };
 				}
 				else
 				{
-					InteractionStateStore.EndConversation(telegramUserId);
-					var participants = await _participantRepository.GetAllByEventAsync(request.EventId, cancellationToken);
-					foreach (var participant in participants)
+					ev.DeliveryLocation = text;
+					ev.DeliveryMessageSentUtc = DateTime.UtcNow;
+					await _eventRepository.UpdateAsync(ev, cancellationToken);
+					var transitionResponse = await _mediator.Send(new ApplyEventTransitionRequest
 					{
-						await _telegramSender.SendMessageAsync(participant.TelegramUserId, $"Місце й час вручення Секретного Миколайка: {text}");
+						EventId = request.EventId,
+						Trigger = EventWorkflowTrigger.DeliveryInfoProvided,
+						ChangedByTelegramId = request.Message?.From?.Id,
+						Note = "Delivery info provided by organizer"
+					}, cancellationToken);
+					if (transitionResponse.StatusCode != System.Net.HttpStatusCode.OK)
+					{
+						cmdResp = transitionResponse;
 					}
-					cmdResp = new CommandResponse { ResponseMessage = "Дякую! Місце й час вручення надіслані всім учасникам." };
+					else
+					{
+						InteractionStateStore.EndConversation(telegramUserId);
+						var participants = await _participantRepository.GetAllByEventAsync(request.EventId, cancellationToken);
+						foreach (var participant in participants)
+						{
+							await _telegramSender.SendMessageAsync(participant.TelegramUserId, $"Місце й час вручення Секретного Миколайка: {text}");
+						}
+						cmdResp = new CommandResponse { ResponseMessage = "Дякую! Місце й час вручення надіслані всім учасникам." };
+					}
 				}
 			}
 		}
-		else if (string.IsNullOrWhiteSpace(callbackData) && !string.IsNullOrEmpty(telegramUserId) && InteractionStateStore.TryGetConversation(telegramUserId, out var startState) && startState != null && string.Equals(startState.WizardName, "start_event", StringComparison.OrdinalIgnoreCase))
+
+		if (cmdResp == null && string.IsNullOrWhiteSpace(callbackData) && !string.IsNullOrEmpty(telegramUserId) && InteractionStateStore.TryGetConversation(telegramUserId, out var startState) && startState != null && string.Equals(startState.WizardName, "start_event", StringComparison.OrdinalIgnoreCase))
 		{
 			var startReq = new StartRequest { EventId = request.EventId, Message = request.Message };
 			var startResp = await _mediator.Send(startReq, cancellationToken);
